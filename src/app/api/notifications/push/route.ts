@@ -9,6 +9,7 @@ type NotificationBody =
   | { event: "task_assigned"; householdId: string; targetMemberId: string; taskTitle: string; dueDate?: string | null }
   | { event: "task_completed"; householdId: string; taskTitle: string }
   | { event: "family_activity"; householdId: string; activity: "task_created" | "list_created" | "list_item_added"; title: string; listTitle?: string; assigneeMemberId?: string | null }
+  | { event: "christmas_gift_activity"; householdId: string; activity: "added" | "removed"; title: string; recipient: string; priceCents: number }
   | { event: "mood_changed"; householdId: string; memberId: string; mood: string };
 
 const moodLabels: Record<string, string> = {
@@ -91,6 +92,20 @@ export async function POST(request: NextRequest) {
       if (body.activity === "task_created") return NextResponse.json(await sendPushToMembers(recipients, "New family task", `${actorName} added a task: ${title}.`, "family-task"));
       if (body.activity === "list_created") return NextResponse.json(await sendPushToMembers(recipients, "New shared list", `${actorName} created the ${listTitle} list.`, "family-list"));
       return NextResponse.json(await sendPushToMembers(recipients, "Shared list updated", `${actorName} added ${title} to ${listTitle}.`, "family-list-item"));
+    }
+
+    if (body.event === "christmas_gift_activity") {
+      const title = text(body.title, 200);
+      const recipient = text(body.recipient, 120);
+      const priceCents = body.priceCents;
+      if (!title || !recipient || typeof priceCents !== "number" || !Number.isInteger(priceCents) || priceCents < 0 || priceCents > 100000000) return NextResponse.json({ error: "The gift title, recipient, and price are required." }, { status: 400 });
+      if (body.activity !== "added" && body.activity !== "removed") return NextResponse.json({ error: "The Christmas gift activity is invalid." }, { status: 400 });
+      const { data: adults } = await admin.from("members").select("id").eq("household_id", householdId).eq("role", "adult").neq("id", actor.id);
+      const actorName = actor.display_name ?? "A family member";
+      const verb = body.activity === "added" ? "added" : "removed";
+      const article = body.activity === "added" ? "a" : "the";
+      const price = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(priceCents / 100);
+      return NextResponse.json(await sendPushToMembers((adults ?? []).map((adult) => adult.id), "Christmas gift tracker", `${actorName} ${verb} ${article} gift for ${recipient}: ${title} (${price}).`, `christmas-gift-${body.activity}`));
     }
 
     if (body.event === "mood_changed") {

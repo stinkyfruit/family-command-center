@@ -5,6 +5,7 @@ export type PushNotificationRequest =
   | { event: "task_assigned"; householdId: string; targetMemberId: string; taskTitle: string; dueDate?: string | null }
   | { event: "task_completed"; householdId: string; taskTitle: string }
   | { event: "family_activity"; householdId: string; activity: "task_created" | "list_created" | "list_item_added"; title: string; listTitle?: string; assigneeMemberId?: string | null }
+  | { event: "christmas_gift_activity"; householdId: string; activity: "added" | "removed"; title: string; recipient: string; priceCents: number }
   | { event: "mood_changed"; householdId: string; memberId: string; mood: string }
   | { event: "morning_digest_preview"; householdId: string };
 

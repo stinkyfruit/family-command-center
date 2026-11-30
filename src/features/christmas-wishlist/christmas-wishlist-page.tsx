@@ -3,6 +3,7 @@
 import { FormEvent, memo, useEffect, useMemo, useState } from "react";
 import { AccessibleLottie } from "@/components/home/accessible-lottie";
 import { supabase } from "@/lib/supabase";
+import { requestPushNotification } from "@/lib/notification-client";
 import { AppIcon, StyledSelect, useAppNotifications } from "@/components/home/shared-ui";
 import type { Member } from "@/features/home/model";
 import { christmasAnimations } from "@/generated/animation-manifest";
@@ -245,7 +246,7 @@ export default memo(function ChristmasWishlistPage({ householdId: householdIdPro
     }
 
     const recipientType = newGiftRecipientId === "family" ? "family" : "child";
-    const optimisticGift: GiftItem = { id: `local-${Date.now()}`, memberId: kid?.id ?? null, recipientType, title, priceCents, createdAt: new Date().toISOString() };
+    const optimisticGift: GiftItem = { id: `local-${crypto.randomUUID()}`, memberId: kid?.id ?? null, recipientType, title, priceCents, createdAt: new Date().toISOString() };
     setGiftItems((current) => [...current, optimisticGift]);
     setNewGiftTitle("");
     setNewGiftPrice("");
@@ -265,6 +266,7 @@ export default memo(function ChristmasWishlistPage({ householdId: householdIdPro
       const savedGift = data?.[0];
       if (savedGift) setGiftItems((current) => current.map((gift) => gift.id === optimisticGift.id ? { ...gift, id: savedGift.id, createdAt: savedGift.created_at } : gift));
       notify("Gift added to the Christmas tracker.", "success");
+      void notifyPurchasedGiftActivity("added", optimisticGift);
     });
   }
 
@@ -278,7 +280,18 @@ export default memo(function ChristmasWishlistPage({ householdId: householdIdPro
     if (error) {
       setGiftItems((current) => [...current, gift].sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
       notify(`Could not remove gift: ${error.message}`);
+      return;
     }
+    void notifyPurchasedGiftActivity("removed", gift);
+  }
+
+  async function notifyPurchasedGiftActivity(activity: "added" | "removed", gift: GiftItem) {
+    if (!householdId) return;
+    const recipient = gift.recipientType === "family" ? "the family" : kids.find((kid) => kid.id === gift.memberId)?.name ?? "a child";
+    const result = await requestPushNotification({ event: "christmas_gift_activity", householdId, activity, title: gift.title, recipient, priceCents: gift.priceCents });
+    if (result.error) notify(`Gift ${activity}, but the notification could not be sent: ${result.error}`, "warning");
+    else if (result.sent === 0) notify(`Gift ${activity}, but no other adult has an active phone notification device.`, "warning");
+    else if ((result.failed ?? 0) > 0) notify(`Gift ${activity}, but ${result.failed} notification${result.failed === 1 ? "" : "s"} failed.`, "warning");
   }
 
   if (isLoading) {
