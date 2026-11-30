@@ -3,13 +3,15 @@
 import { FormEvent, memo, useEffect, useMemo, useState } from "react";
 import { AccessibleLottie } from "@/components/home/accessible-lottie";
 import { supabase } from "@/lib/supabase";
-import { AppIcon, StyledSelect } from "@/components/home/shared-ui";
+import { AppIcon, StyledSelect, useAppNotifications } from "@/components/home/shared-ui";
 import type { Member } from "@/features/home/model";
 import { christmasAnimations } from "@/generated/animation-manifest";
 
 type Kid = { id: string; name: string; color: string; emoji: string };
 type WishItem = { id: string; title: string; note: string; category: string; priority: boolean; createdAt: string };
 type WishlistByKid = Record<string, WishItem[]>;
+type GiftItem = { id: string; memberId: string | null; recipientType: "child" | "family"; title: string; priceCents: number; createdAt: string };
+type PurchasedGiftRow = { id: string; member_id: string | null; recipient_type: string; title: string; price_cents: number; created_at: string };
 export type WishlistVoiceDraft = { id: string; title: string; memberId: string | null };
 
 const categories = ["Play", "Create", "Learn", "Cozy", "Surprise"] as const;
@@ -19,6 +21,7 @@ const snowmanAnimation = christmasAnimations.find((src) => src.includes("snowman
 const santaSleighAnimation = christmasAnimations.find((src) => src.includes("santa%20sleigh")) ?? "/animations/holidays/christmas/santa%20sleigh.json";
 
 export default memo(function ChristmasWishlistPage({ householdId: householdIdProp = null, members = [], voiceDraft = null }: { householdId?: string | null; members?: Member[]; voiceDraft?: WishlistVoiceDraft | null } = {}) {
+  const { notify, confirm } = useAppNotifications();
   const [kids, setKids] = useState<Kid[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [wishlists, setWishlists] = useState<WishlistByKid>({});
@@ -30,11 +33,31 @@ export default memo(function ChristmasWishlistPage({ householdId: householdIdPro
   const [celebrating, setCelebrating] = useState(false);
   const [syncMessage, setSyncMessage] = useState("");
   const [householdId, setHouseholdId] = useState<string | null>(null);
+  const [giftItems, setGiftItems] = useState<GiftItem[]>([]);
+  const [showGiftForm, setShowGiftForm] = useState(false);
+  const [newGiftTitle, setNewGiftTitle] = useState("");
+  const [newGiftPrice, setNewGiftPrice] = useState("");
+  const [newGiftRecipientId, setNewGiftRecipientId] = useState("family");
+  const [spendingUnlocked, setSpendingUnlocked] = useState(!supabase);
+  const [spendingPin, setSpendingPin] = useState("");
+  const [spendingMessage, setSpendingMessage] = useState("");
   const [backgroundSleighVisible, setBackgroundSleighVisible] = useState(false);
+  const activeSpendingPin = spendingUnlocked ? spendingPin : "";
 
   const selectedKid = kids.find((kid) => kid.id === selectedKidId) ?? kids[0];
   const selectedWishes = useMemo(() => wishlists[selectedKid?.id ?? ""] ?? [], [selectedKid?.id, wishlists]);
   const totalWishes = Object.values(wishlists).reduce((total, list) => total + list.length, 0);
+  const giftTotals = useMemo(() => {
+    const byKid: Record<string, number> = {};
+    let family = 0;
+    for (const gift of giftItems) {
+      if (gift.recipientType === "family") family += gift.priceCents;
+      else if (gift.memberId) byKid[gift.memberId] = (byKid[gift.memberId] ?? 0) + gift.priceCents;
+    }
+    return { byKid, family, overall: family + Object.values(byKid).reduce((total, amount) => total + amount, 0) };
+  }, [giftItems]);
+
+  const formatCurrency = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
 
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
@@ -50,7 +73,7 @@ export default memo(function ChristmasWishlistPage({ householdId: householdIdPro
   useEffect(() => {
     let cancelled = false;
 
-    async function loadFamilyWishlist() {
+    async function loadChristmasData() {
       try {
         setIsLoading(true);
         setHouseholdId(householdIdProp);
@@ -63,36 +86,53 @@ export default memo(function ChristmasWishlistPage({ householdId: householdIdPro
         if (!supabase || !householdIdProp) {
           setKids([]);
           setWishlists({});
+          setGiftItems([]);
           setSelectedKidId(null);
           return;
         }
 
-        const { data: wishRows, error } = await supabase.from("christmas_wishlist_items").select("id, member_id, title, note, category, priority, created_at").eq("household_id", householdIdProp).order("created_at");
+        const { data: wishRows, error: wishError } = await supabase.from("christmas_wishlist_items").select("id, member_id, title, note, category, priority, created_at").eq("household_id", householdIdProp).order("created_at");
+        const giftResult = spendingUnlocked
+          ? await supabase.rpc("get_christmas_purchased_gifts", { p_pin: activeSpendingPin })
+          : { data: [], error: null };
         if (cancelled) return;
-        if (error) {
+        if (wishError) {
           setKids(loadedKids);
           setWishlists(Object.fromEntries(loadedKids.map((kid) => [kid.id, [] as WishItem[]])) as WishlistByKid);
           setSelectedKidId((current) => loadedKids.some((kid) => kid.id === current) ? current : loadedKids[0]?.id ?? null);
-          setSyncMessage(`Could not load wish lists: ${error.message}`);
-          return;
+          setSyncMessage(`Could not load wish lists: ${wishError.message}`);
+        } else {
+          const loadedWishlists = Object.fromEntries(loadedKids.map((kid) => [kid.id, [] as WishItem[]])) as WishlistByKid;
+          for (const wish of wishRows ?? []) {
+            const memberId = String(wish.member_id);
+            if (loadedWishlists[memberId]) loadedWishlists[memberId].push({ id: wish.id, title: wish.title, note: wish.note ?? "", category: wish.category ?? "Surprise", priority: Boolean(wish.priority), createdAt: wish.created_at });
+          }
+          setWishlists(loadedWishlists);
         }
-        const loadedWishlists = Object.fromEntries(loadedKids.map((kid) => [kid.id, [] as WishItem[]])) as WishlistByKid;
-        for (const wish of wishRows ?? []) {
-          const memberId = String(wish.member_id);
-          if (loadedWishlists[memberId]) loadedWishlists[memberId].push({ id: wish.id, title: wish.title, note: wish.note ?? "", category: wish.category ?? "Surprise", priority: Boolean(wish.priority), createdAt: wish.created_at });
+        if (giftResult.error) {
+          setGiftItems([]);
+          setSyncMessage((current) => current || `Could not load gift purchases: ${giftResult.error.message}`);
+        } else {
+          setGiftItems(((giftResult.data ?? []) as PurchasedGiftRow[]).map((gift) => ({
+            id: gift.id,
+            memberId: gift.member_id ? String(gift.member_id) : null,
+            recipientType: gift.recipient_type === "child" ? "child" : "family",
+            title: gift.title,
+            priceCents: Number(gift.price_cents),
+            createdAt: gift.created_at,
+          })));
         }
         setKids(loadedKids);
-        setWishlists(loadedWishlists);
         setSelectedKidId((current) => loadedKids.some((kid) => kid.id === current) ? current : loadedKids[0]?.id ?? null);
-        setSyncMessage(loadedKids.length ? "Synced with your family home" : "Add a child in Settings to start a wish list");
+        if (!wishError && (!spendingUnlocked || !giftResult.error)) setSyncMessage(loadedKids.length ? "Synced with your family home" : "Add a child in Settings to start a wish list");
       } finally {
         if (!cancelled) setIsLoading(false);
       }
     }
 
-    void loadFamilyWishlist();
+    void loadChristmasData();
     return () => { cancelled = true; };
-  }, [householdIdProp, members]);
+  }, [activeSpendingPin, householdIdProp, members, spendingUnlocked]);
 
   useEffect(() => {
     const handleMemberRemoved = (event: Event) => {
@@ -152,6 +192,30 @@ export default memo(function ChristmasWishlistPage({ householdId: householdIdPro
     }
   }
 
+  async function unlockSpending(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supabase) {
+      setSpendingUnlocked(true);
+      return;
+    }
+    if (!/^\d{4,8}$/.test(spendingPin)) {
+      setSpendingMessage("Enter the 4–8 digit family PIN.");
+      return;
+    }
+    const { data, error } = await supabase.rpc("verify_household_settings_pin", { p_pin: spendingPin });
+    if (error) {
+      setSpendingMessage(error.message);
+      return;
+    }
+    if (!data) {
+      setSpendingPin("");
+      setSpendingMessage("That PIN is not right. Try again.");
+      return;
+    }
+    setSpendingMessage("");
+    setSpendingUnlocked(true);
+  }
+
   function togglePriority(wish: WishItem) {
     if (!selectedKid) return;
     const priority = !wish.priority;
@@ -166,6 +230,54 @@ export default memo(function ChristmasWishlistPage({ householdId: householdIdPro
       void supabase.from("christmas_wishlist_items").delete().eq("id", wish.id).then(({ error }) => {
         if (error) setSyncMessage("Removed here · the family copy could not be deleted yet");
       });
+    }
+  }
+
+  function addGift(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const title = newGiftTitle.trim();
+    const price = Number(newGiftPrice);
+    const priceCents = Math.round(price * 100);
+    const kid = kids.find((item) => item.id === newGiftRecipientId);
+    if (!title || !Number.isFinite(price) || price < 0 || priceCents > 100000000 || (newGiftRecipientId !== "family" && !kid)) {
+      notify("Enter a gift name, a valid price, and a recipient.");
+      return;
+    }
+
+    const recipientType = newGiftRecipientId === "family" ? "family" : "child";
+    const optimisticGift: GiftItem = { id: `local-${Date.now()}`, memberId: kid?.id ?? null, recipientType, title, priceCents, createdAt: new Date().toISOString() };
+    setGiftItems((current) => [...current, optimisticGift]);
+    setNewGiftTitle("");
+    setNewGiftPrice("");
+    setShowGiftForm(false);
+
+    if (!supabase || !householdId) {
+      notify("Gift added on this device.", "success");
+      return;
+    }
+
+    void supabase.rpc("add_christmas_purchased_gift", { p_pin: spendingPin, p_member_id: optimisticGift.memberId, p_recipient_type: recipientType, p_title: title, p_price_cents: priceCents }).then(({ data, error }) => {
+      if (error) {
+        setGiftItems((current) => current.filter((gift) => gift.id !== optimisticGift.id));
+        notify(`Could not save gift: ${error.message}`);
+        return;
+      }
+      const savedGift = data?.[0];
+      if (savedGift) setGiftItems((current) => current.map((gift) => gift.id === optimisticGift.id ? { ...gift, id: savedGift.id, createdAt: savedGift.created_at } : gift));
+      notify("Gift added to the Christmas tracker.", "success");
+    });
+  }
+
+  async function removeGift(gift: GiftItem) {
+    const recipient = gift.recipientType === "family" ? "family" : kids.find((kid) => kid.id === gift.memberId)?.name ?? "this child";
+    const confirmed = await confirm(`Remove “${gift.title}” from ${recipient}'s purchased gifts?`, { title: "Remove purchased gift", confirmLabel: "Remove", destructive: true });
+    if (!confirmed) return;
+    setGiftItems((current) => current.filter((item) => item.id !== gift.id));
+    if (!supabase || !householdId || gift.id.startsWith("local-")) return;
+    const { error } = await supabase.rpc("delete_christmas_purchased_gift", { p_pin: spendingPin, p_gift_id: gift.id });
+    if (error) {
+      setGiftItems((current) => [...current, gift].sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
+      notify(`Could not remove gift: ${error.message}`);
     }
   }
 
@@ -213,6 +325,44 @@ export default memo(function ChristmasWishlistPage({ householdId: householdIdPro
             {syncMessage && <p className="mt-4 text-xs font-bold text-slate-400">{syncMessage}</p>}
           </div>
         </div>
+
+        <section className="mt-8 border-t border-emerald-100 pt-7 dark:border-white/10" aria-labelledby="purchased-gifts-title">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p className="text-xs font-black uppercase tracking-[0.2em] text-emerald-700 dark:text-emerald-300">Parent tracker</p>
+              <h2 id="purchased-gifts-title" className="mt-1 text-2xl font-black text-slate-800 dark:text-slate-100">Christmas spending</h2>
+              <p className="mt-1 max-w-2xl text-sm font-semibold text-slate-500 dark:text-slate-400">Keep gift purchases private while the kids use the family home.</p>
+            </div>
+            {spendingUnlocked && <button type="button" onClick={() => setShowGiftForm((current) => !current)} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-black text-white shadow-sm hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"><AppIcon name="plus" className="size-4" />{showGiftForm ? "Close" : "Add a gift"}</button>}
+          </div>
+
+          {!spendingUnlocked ? <form onSubmit={unlockSpending} className="mt-5 rounded-2xl bg-emerald-50 p-4 ring-1 ring-emerald-100 dark:bg-emerald-400/10 dark:ring-emerald-300/20">
+            <p className="font-black text-emerald-900 dark:text-emerald-100">🔒 Parent PIN required</p>
+            <p className="mt-1 text-sm font-semibold text-emerald-800/75 dark:text-emerald-100/75">Enter the family PIN to view Christmas purchases and totals.</p>
+            <div className="mt-4 flex max-w-sm gap-2"><input required inputMode="numeric" pattern="[0-9]{4,8}" minLength={4} maxLength={8} type="password" value={spendingPin} onChange={(event) => { setSpendingPin(event.target.value.replace(/\D/g, "")); setSpendingMessage(""); }} placeholder="Enter family PIN" aria-label="Family PIN for Christmas spending" className="min-w-0 flex-1 rounded-xl border border-emerald-200 bg-white px-3 py-2 text-slate-800" /><button className="rounded-xl bg-emerald-700 px-4 py-2 font-black text-white hover:bg-emerald-800">Unlock</button></div>
+            {spendingMessage && <p role="alert" className="mt-3 text-sm font-bold text-rose-600">{spendingMessage}</p>}
+          </form> : <>
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {kids.map((kid) => <GiftTotalCard key={kid.id} label={kid.name} amount={giftTotals.byKid[kid.id] ?? 0} formatCurrency={formatCurrency} accent="rose" />)}
+            <GiftTotalCard label="Family gifts" amount={giftTotals.family} formatCurrency={formatCurrency} accent="amber" />
+            <GiftTotalCard label="All together" amount={giftTotals.overall} formatCurrency={formatCurrency} accent="emerald" featured />
+          </div>
+
+          {showGiftForm && <form onSubmit={addGift} className="mt-5 rounded-2xl bg-emerald-50 p-4 ring-1 ring-emerald-100 dark:bg-emerald-400/10 dark:ring-emerald-300/20">
+            <div className="grid gap-3 sm:grid-cols-[1.4fr_0.7fr_0.9fr_auto] sm:items-end">
+              <label className="text-xs font-black uppercase tracking-wide text-emerald-800 dark:text-emerald-100">Gift name<input autoFocus required value={newGiftTitle} onChange={(event) => setNewGiftTitle(event.target.value)} placeholder="LEGO set, headphones…" className="mt-2 w-full rounded-xl border-0 bg-white px-3 py-2.5 text-base font-semibold text-slate-800 shadow-sm ring-1 ring-emerald-100 focus:ring-4 focus:ring-emerald-500/10" /></label>
+              <label className="text-xs font-black uppercase tracking-wide text-emerald-800 dark:text-emerald-100">Price<input required min="0" step="0.01" type="number" inputMode="decimal" value={newGiftPrice} onChange={(event) => setNewGiftPrice(event.target.value)} placeholder="0.00" className="mt-2 w-full rounded-xl border-0 bg-white px-3 py-2.5 text-base font-semibold text-slate-800 shadow-sm ring-1 ring-emerald-100 focus:ring-4 focus:ring-emerald-500/10" /></label>
+              <label className="text-xs font-black uppercase tracking-wide text-emerald-800 dark:text-emerald-100">For<StyledSelect value={newGiftRecipientId} onChange={(event) => setNewGiftRecipientId(event.target.value)}><option value="family">Family</option>{kids.map((kid) => <option key={kid.id} value={kid.id}>{kid.name}</option>)}</StyledSelect></label>
+              <button type="submit" className="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-black text-white hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700">Save gift</button>
+            </div>
+          </form>}
+
+          <div className="mt-5 space-y-3">
+            {giftItems.length ? giftItems.slice().reverse().map((gift) => <GiftRow key={gift.id} gift={gift} recipientLabel={gift.recipientType === "family" ? "Family gift" : kids.find((kid) => kid.id === gift.memberId)?.name ?? "Child gift"} formatCurrency={formatCurrency} onRemove={() => void removeGift(gift)} />) : <div className="rounded-2xl border-2 border-dashed border-emerald-200 px-5 py-8 text-center dark:border-white/10"><p className="font-black text-slate-700 dark:text-slate-200">No purchased gifts yet</p><p className="mt-1 text-sm font-semibold text-slate-400">Add the first gift to start tracking your Christmas spending.</p></div>}
+          </div>
+          <button type="button" onClick={() => { setSpendingUnlocked(false); setSpendingPin(""); setSpendingMessage(""); setShowGiftForm(false); }} className="mt-4 rounded-xl px-3 py-2 text-sm font-black text-emerald-800 hover:bg-emerald-50 dark:text-emerald-200 dark:hover:bg-white/10">Lock spending</button>
+          </>}
+        </section>
       </div>
       {celebrating && <div className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-violet-950/10 p-6" role="status" aria-label="Wish added"><ChristmasLottie src={santaSleighAnimation} fallback="🎅" className="size-64" loop={false} label="Animated Santa sleigh" /><p className="absolute mt-64 rounded-full bg-white/95 px-4 py-2 font-black text-emerald-700 shadow-xl">Wish added! 🎁</p></div>}
     </section>
@@ -235,4 +385,17 @@ function ChristmasLottie({ src, fallback, className, label, loop = true }: { src
 
 function WishRow({ wish, index, onTogglePriority, onRemove }: { wish: WishItem; index: number; onTogglePriority: () => void; onRemove: () => void }) {
   return <article className="group flex items-start gap-3 rounded-2xl border border-slate-100 bg-slate-50/70 p-3 transition hover:-translate-y-0.5 hover:shadow-sm dark:border-white/10 dark:bg-white/5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-amber-100 text-xs font-black text-amber-700">{String(index + 1).padStart(2, "0")}</span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-black text-slate-800 dark:text-slate-100">{wish.title}</h3>{wish.priority && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-amber-700">Top dream</span>}</div>{wish.note && <p className="mt-1 text-sm font-semibold text-slate-500 dark:text-slate-400">{wish.note}</p>}<span className="mt-1.5 inline-block text-[10px] font-black uppercase tracking-wide text-slate-400">{wish.category}</span></div><div className="flex shrink-0 gap-1"><button type="button" onClick={onTogglePriority} aria-label={wish.priority ? "Remove top dream" : "Make top dream"} className={`grid size-8 place-items-center rounded-lg text-lg hover:bg-amber-50 ${wish.priority ? "text-amber-500" : "text-slate-300"}`}>★</button><button type="button" onClick={onRemove} title={`Delete ${wish.title}`} aria-label={`Delete ${wish.title}`} className="grid size-8 place-items-center rounded-lg text-rose-600 opacity-0 hover:bg-rose-100 group-hover:opacity-100 focus:opacity-100"><AppIcon name="trash" className="size-4" /></button></div></article>;
+}
+
+function GiftTotalCard({ label, amount, formatCurrency, accent, featured = false }: { label: string; amount: number; formatCurrency: (cents: number) => string; accent: "rose" | "amber" | "emerald"; featured?: boolean }) {
+  const styles = {
+    rose: "bg-rose-50 text-rose-700 dark:bg-rose-400/10 dark:text-rose-200",
+    amber: "bg-amber-50 text-amber-700 dark:bg-amber-400/10 dark:text-amber-200",
+    emerald: "bg-emerald-50 text-emerald-800 dark:bg-emerald-400/10 dark:text-emerald-100",
+  }[accent];
+  return <article className={`rounded-2xl p-4 ring-1 ring-black/5 dark:ring-white/10 ${styles} ${featured ? "sm:col-span-2 lg:col-span-1" : ""}`}><p className="text-xs font-black uppercase tracking-wide opacity-75">{label}</p><p className="mt-2 text-2xl font-black tracking-tight">{formatCurrency(amount)}</p></article>;
+}
+
+function GiftRow({ gift, recipientLabel, formatCurrency, onRemove }: { gift: GiftItem; recipientLabel: string; formatCurrency: (cents: number) => string; onRemove: () => void }) {
+  return <article className="group flex items-center gap-3 rounded-2xl border border-emerald-100 bg-white/75 p-3 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md dark:border-white/10 dark:bg-white/5"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-100 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-100"><AppIcon name="wishlist" className="size-5" /></span><div className="min-w-0 flex-1"><h3 className="truncate font-black text-slate-800 dark:text-slate-100">{gift.title}</h3><p className="mt-0.5 text-xs font-bold uppercase tracking-wide text-slate-400">{recipientLabel}</p></div><p className="shrink-0 text-base font-black text-slate-800 dark:text-slate-100">{formatCurrency(gift.priceCents)}</p><button type="button" onClick={onRemove} title={`Delete ${gift.title}`} aria-label={`Delete ${gift.title}`} className="grid size-8 shrink-0 place-items-center rounded-lg text-rose-600 opacity-0 hover:bg-rose-100 group-hover:opacity-100 focus:opacity-100"><AppIcon name="trash" className="size-4" /></button></article>;
 }
