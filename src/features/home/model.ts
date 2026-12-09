@@ -186,7 +186,7 @@ export function auroraActivityLabel(probability: number) {
   return "Low activity";
 }
 export type Member = { id: string | number; name: string; role: "adult" | "child"; color?: string; userId?: string | null };
-export type MoodKey = "amazing" | "good" | "okay" | "tired" | "sad" | "depressed" | "excited" | "calm" | "frustrated" | "worried" | "scared" | "annoyed" | "mad" | "hurting" | "sore" | "hungry" | "embarrassed" | "confused" | "bean-butt" | "fine" | "silly" | "antsy" | "nervous" | "wanderlust";
+export type MoodKey = "amazing" | "good" | "okay" | "tired" | "sad" | "depressed" | "excited" | "calm" | "frustrated" | "worried" | "scared" | "annoyed" | "mad" | "hurting" | "sore" | "hungry" | "embarrassed" | "confused" | "bean-butt" | "fine" | "silly" | "antsy" | "nervous" | "wanderlust" | "creative" | "sick" | "stressed" | "overwhelmed";
 export type MoodCheckin = { id: string | number; memberId: string | number; mood: MoodKey; checkedInAt: string };
 
 export const moodOptions = [
@@ -214,6 +214,10 @@ export const moodOptions = [
   { key: "antsy", label: "Antsy", emoji: "😬", animation: antsyMoodAnimation, color: "bg-amber-100 text-amber-900 ring-amber-200" },
   { key: "nervous", label: "Nervous", emoji: "😰", animation: nervousMoodAnimation, color: "bg-blue-100 text-blue-900 ring-blue-200" },
   { key: "wanderlust", label: "Wanderlust", emoji: "✈️", animation: wanderlustMoodAnimation, color: "bg-sky-100 text-sky-900 ring-sky-200" },
+  { key: "creative", label: "Creative", emoji: "🎨", animation: null, color: "bg-fuchsia-100 text-fuchsia-900 ring-fuchsia-200" },
+  { key: "sick", label: "Sick", emoji: "🤒", animation: null, color: "bg-lime-100 text-lime-900 ring-lime-200" },
+  { key: "stressed", label: "Stressed", emoji: "😫", animation: null, color: "bg-amber-100 text-amber-900 ring-amber-200" },
+  { key: "overwhelmed", label: "Overwhelmed", emoji: "🫠", animation: null, color: "bg-violet-100 text-violet-900 ring-violet-200" },
 ] as const satisfies ReadonlyArray<{ key: MoodKey; label: string; emoji: string; animation: object | null; color: string }>;
 
 export function isMoodKey(value: unknown): value is MoodKey {

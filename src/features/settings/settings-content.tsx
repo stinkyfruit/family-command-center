@@ -213,6 +213,10 @@ const moodChartColors: Record<string, string> = {
   antsy: "#fbbf24",
   nervous: "#3b82f6",
   wanderlust: "#38bdf8",
+  creative: "#d946ef",
+  sick: "#84cc16",
+  stressed: "#f59e0b",
+  overwhelmed: "#8b5cf6",
 };
 
 const fallbackMoodChartColors = ["#8b5cf6", "#14b8a6", "#f97316", "#0ea5e9", "#eab308", "#f43f5e"];

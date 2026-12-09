@@ -37,6 +37,10 @@ const moodLabels: Record<string, string> = {
   antsy: "Antsy",
   nervous: "Nervous",
   wanderlust: "Wanderlust",
+  creative: "Creative",
+  sick: "Sick",
+  stressed: "Stressed",
+  overwhelmed: "Overwhelmed",
 };
 
 function text(value: unknown, maxLength: number) {
