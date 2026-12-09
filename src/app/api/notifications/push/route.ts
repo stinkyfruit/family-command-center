@@ -41,6 +41,8 @@ const moodLabels: Record<string, string> = {
   sick: "Sick",
   stressed: "Stressed",
   overwhelmed: "Overwhelmed",
+  gassy: "Gassy",
+  "cha-cha-cha": "Cha Cha Cha",
 };
 
 function text(value: unknown, maxLength: number) {

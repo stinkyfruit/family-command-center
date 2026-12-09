@@ -186,7 +186,7 @@ export function auroraActivityLabel(probability: number) {
   return "Low activity";
 }
 export type Member = { id: string | number; name: string; role: "adult" | "child"; color?: string; userId?: string | null };
-export type MoodKey = "amazing" | "good" | "okay" | "tired" | "sad" | "depressed" | "excited" | "calm" | "frustrated" | "worried" | "scared" | "annoyed" | "mad" | "hurting" | "sore" | "hungry" | "embarrassed" | "confused" | "bean-butt" | "fine" | "silly" | "antsy" | "nervous" | "wanderlust" | "creative" | "sick" | "stressed" | "overwhelmed";
+export type MoodKey = "amazing" | "good" | "okay" | "tired" | "sad" | "depressed" | "excited" | "calm" | "frustrated" | "worried" | "scared" | "annoyed" | "mad" | "hurting" | "sore" | "hungry" | "embarrassed" | "confused" | "bean-butt" | "fine" | "silly" | "antsy" | "nervous" | "wanderlust" | "creative" | "sick" | "stressed" | "overwhelmed" | "gassy" | "cha-cha-cha";
 export type MoodCheckin = { id: string | number; memberId: string | number; mood: MoodKey; checkedInAt: string };
 
 export const moodOptions = [
@@ -218,6 +218,8 @@ export const moodOptions = [
   { key: "sick", label: "Sick", emoji: "🤒", animation: null, color: "bg-lime-100 text-lime-900 ring-lime-200" },
   { key: "stressed", label: "Stressed", emoji: "😫", animation: null, color: "bg-amber-100 text-amber-900 ring-amber-200" },
   { key: "overwhelmed", label: "Overwhelmed", emoji: "🫠", animation: null, color: "bg-violet-100 text-violet-900 ring-violet-200" },
+  { key: "gassy", label: "Gassy", emoji: "💨", animation: null, color: "bg-emerald-100 text-emerald-900 ring-emerald-200" },
+  { key: "cha-cha-cha", label: "Cha Cha Cha", emoji: "🚽", animation: null, color: "bg-stone-100 text-stone-900 ring-stone-200" },
 ] as const satisfies ReadonlyArray<{ key: MoodKey; label: string; emoji: string; animation: object | null; color: string }>;
 
 export function isMoodKey(value: unknown): value is MoodKey {
